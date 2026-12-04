@@ -20,6 +20,13 @@ next-env.d.ts
 # Local development data (filesystem storage, captured emails)
 .data/
 
+# Cloudflare
+.open-next/
+.wrangler/
+.dev.vars
+public/signudoc-fonts/
+cloudflare/vendor/
+
 # Playwright
 test-results/
 playwright-report/

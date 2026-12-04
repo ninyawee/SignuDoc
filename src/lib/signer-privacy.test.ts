@@ -86,14 +86,14 @@ test("resolveSignerPrivacyDeployment detects hosting and storage combinations", 
 });
 
 test("resolveSignerPrivacyDeployment falls back cleanly when STORAGE_DRIVER is unrecognized", () => {
-  assert.deepEqual(resolveSignerPrivacyDeployment({ STORAGE_DRIVER: "r2" }), {
+  assert.deepEqual(resolveSignerPrivacyDeployment({ STORAGE_DRIVER: "s3" }), {
     hosting: "self-hosted",
     storage: "local",
   });
   assert.deepEqual(
     resolveSignerPrivacyDeployment({
       BLOB_READ_WRITE_TOKEN: "vercel_blob_rw_secret",
-      STORAGE_DRIVER: "r2",
+      STORAGE_DRIVER: "s3",
     }),
     {
       hosting: "self-hosted",
@@ -101,12 +101,36 @@ test("resolveSignerPrivacyDeployment falls back cleanly when STORAGE_DRIVER is u
     },
   );
   assert.deepEqual(
-    resolveSignerPrivacyDeployment({ STORAGE_DRIVER: "r2", VERCEL: "1" }),
+    resolveSignerPrivacyDeployment({ STORAGE_DRIVER: "s3", VERCEL: "1" }),
     {
       hosting: "vercel",
       storage: "blob",
     },
   );
+});
+
+test("a Cloudflare deployment names Cloudflare and R2", () => {
+  assert.deepEqual(resolveSignerPrivacyDeployment({ CLOUDFLARE: "1" }), {
+    hosting: "cloudflare",
+    storage: "r2",
+  });
+  assert.deepEqual(
+    resolveSignerPrivacyDeployment({
+      CLOUDFLARE: "1",
+      STORAGE_DRIVER: "local",
+    }),
+    {
+      hosting: "cloudflare",
+      storage: "local",
+    },
+  );
+
+  const notice = buildSignerPrivacyNotice(baseSettings, { CLOUDFLARE: "1" });
+
+  assert.match(notice.processors, /hosting provider \(Cloudflare\)/);
+  assert.match(notice.processors, /file storage \(Cloudflare R2\)/);
+  assert.match(notice.processors, /database provider \(such as Neon\)/);
+  assert.doesNotMatch(notice.processors, /Vercel/);
 });
 
 test("self-hosted local-storage notice describes the organization's own host and storage without naming Vercel or Neon", () => {

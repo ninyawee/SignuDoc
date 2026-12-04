@@ -364,7 +364,7 @@ It is opt-in for now because it has not yet been proven against a live Vercel de
 
 ## Self-hosting somewhere else
 
-SignuDoc is a regular Next.js app and runs anywhere Node.js 24 and Postgres do:
+SignuDoc is a regular Next.js app and runs anywhere Node.js 24 and Postgres do. To run it on Cloudflare Workers, with documents in R2 and Postgres reached through Hyperdrive, follow [Cloudflare](cloudflare.md). Anywhere else:
 
 ```bash
 npm run db:migrate

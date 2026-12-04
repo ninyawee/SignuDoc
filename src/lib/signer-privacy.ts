@@ -18,7 +18,7 @@ const DEFAULT_ORGANIZATION_OBJECT = "the organization that runs this site";
 const EEA_TRANSFER_CLAUSE =
   "where information leaves the European Economic Area, it is protected by the EU-US Data Privacy Framework or by standard contractual clauses.";
 
-export type SignerPrivacyHosting = "self-hosted" | "vercel";
+export type SignerPrivacyHosting = "cloudflare" | "self-hosted" | "vercel";
 
 export type SignerPrivacyDeployment = {
   hosting: SignerPrivacyHosting;
@@ -67,16 +67,17 @@ export function resolveSignerPrivacyDeployment(
   env: EnvSource = process.env,
 ): SignerPrivacyDeployment {
   const onVercel = readEnv(env, "VERCEL") === "1";
+  const onCloudflare = readEnv(env, "CLOUDFLARE") === "1";
 
   return {
-    hosting: onVercel ? "vercel" : "self-hosted",
+    hosting: onVercel ? "vercel" : onCloudflare ? "cloudflare" : "self-hosted",
     storage: resolveStorageForNotice(env, onVercel),
   };
 }
 
 /**
  * The "Who else handles it" paragraph for the built-in signer privacy notice,
- * naming Vercel and Vercel Blob only when this deployment actually uses them.
+ * naming the host and file store this deployment actually uses.
  */
 export function buildSignerPrivacyProcessorsText(
   organizationName: string | null | undefined,
@@ -87,19 +88,26 @@ export function buildSignerPrivacyProcessorsText(
   const intro =
     "The other parties to the document see your name, email and signature.";
 
-  if (deployment.hosting === "vercel") {
+  if (deployment.hosting === "vercel" || deployment.hosting === "cloudflare") {
+    const hostName = deployment.hosting === "vercel" ? "Vercel" : "Cloudflare";
     const storagePhrase =
-      deployment.storage === "blob"
-        ? "file storage (Vercel Blob)"
-        : "the site's configured file storage";
+      deployment.storage === "r2"
+        ? "file storage (Cloudflare R2)"
+        : deployment.storage === "blob"
+          ? "file storage (Vercel Blob)"
+          : "the site's configured file storage";
 
-    return `${intro} The services that run this site process it for ${organizationObject}: the hosting provider (Vercel), the database provider (such as Neon), ${storagePhrase} and the email provider (Resend). Some are based in the United States; ${EEA_TRANSFER_CLAUSE}`;
+    return `${intro} The services that run this site process it for ${organizationObject}: the hosting provider (${hostName}), the database provider (such as Neon), ${storagePhrase} and the email provider (Resend). Some are based in the United States; ${EEA_TRANSFER_CLAUSE}`;
   }
 
   const hostClause = namedOrganization
     ? `${namedOrganization} hosts this site`
     : `${DEFAULT_ORGANIZATION_SUBJECT} hosts it`;
   const processorTarget = namedOrganization ?? "it";
+
+  if (deployment.storage === "r2") {
+    return `${intro} ${hostClause} alongside its database. Any hosting or database provider it uses, file storage (Cloudflare R2) and the email provider (Resend) process your information for ${processorTarget}. Some are based in the United States; ${EEA_TRANSFER_CLAUSE}`;
+  }
 
   if (deployment.storage === "blob") {
     return `${intro} ${hostClause} alongside its database. Any hosting or database provider it uses, file storage (Vercel Blob) and the email provider (Resend) process your information for ${processorTarget}. Some are based in the United States; ${EEA_TRANSFER_CLAUSE}`;

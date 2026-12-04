@@ -1,8 +1,9 @@
-import fs from "node:fs/promises";
 import path from "node:path";
 
 import fontkit from "@pdf-lib/fontkit";
 import type { Color, PDFDocument, PDFFont, PDFPage } from "pdf-lib";
+
+import { readPackagedFile } from "../cloudflare/packaged-file.ts";
 
 // Fonts for the text SignuDoc draws into finished PDFs: field values on the
 // signed document, and every line of the audit certificate.
@@ -26,13 +27,29 @@ const FONT_DIRECTORY = path.join(process.cwd(), "src", "assets", "fonts");
 // build can work out the path and copy just that file into a deployed
 // function. A path looked up at run time makes it copy the entire project
 // instead.
+const FONT_ASSET_DIRECTORY = "/signudoc-fonts";
+
 const FONT_READERS = {
-  bold: () => fs.readFile(path.join(FONT_DIRECTORY, "NotoSans-Bold.ttf")),
+  bold: () =>
+    readPackagedFile(
+      path.join(FONT_DIRECTORY, "NotoSans-Bold.ttf"),
+      `${FONT_ASSET_DIRECTORY}/NotoSans-Bold.ttf`,
+    ),
   cjk: () =>
-    fs.readFile(path.join(FONT_DIRECTORY, "NotoSansCJKjp-Regular.ttf")),
-  regular: () => fs.readFile(path.join(FONT_DIRECTORY, "NotoSans-Regular.ttf")),
+    readPackagedFile(
+      path.join(FONT_DIRECTORY, "NotoSansCJKjp-Regular.ttf"),
+      `${FONT_ASSET_DIRECTORY}/NotoSansCJKjp-Regular.ttf`,
+    ),
+  regular: () =>
+    readPackagedFile(
+      path.join(FONT_DIRECTORY, "NotoSans-Regular.ttf"),
+      `${FONT_ASSET_DIRECTORY}/NotoSans-Regular.ttf`,
+    ),
   signature: () =>
-    fs.readFile(path.join(FONT_DIRECTORY, "GreatVibes-Regular.ttf")),
+    readPackagedFile(
+      path.join(FONT_DIRECTORY, "GreatVibes-Regular.ttf"),
+      `${FONT_ASSET_DIRECTORY}/GreatVibes-Regular.ttf`,
+    ),
 } as const;
 
 const SUBSETTER_PATH = path.join(
@@ -105,9 +122,11 @@ let subsetterPromise: Promise<SubsetterExports> | null = null;
 
 function loadSubsetter(): Promise<SubsetterExports> {
   if (!subsetterPromise) {
-    subsetterPromise = fs
-      .readFile(SUBSETTER_PATH)
-      .then((wasm) => WebAssembly.instantiate(wasm))
+    subsetterPromise = readPackagedFile(
+      SUBSETTER_PATH,
+      `${FONT_ASSET_DIRECTORY}/harfbuzz-subset.wasm`,
+    )
+      .then((wasm) => WebAssembly.instantiate(Buffer.from(wasm)))
       .then((result) => result.instance.exports as unknown as SubsetterExports);
     subsetterPromise.catch(() => {
       subsetterPromise = null;

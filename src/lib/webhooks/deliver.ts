@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 
 import { waitUntil } from "@vercel/functions";
 
+import { scheduleBackgroundWork } from "../cloudflare/bindings.ts";
 import { getApiEnvelopeWithOwner } from "../api/envelope-view.ts";
 import {
   getDb,
@@ -20,10 +21,10 @@ import { webhookHeaders } from "./signing.ts";
 // them, and records what happened: delivered on a 2xx answer, otherwise a
 // next try on the schedule below, until the last try fails for good.
 //
-// Three things start a drain, all inside Vercel: a change that queued a
-// delivery (kept alive with waitUntil), any later API request, and
-// the daily cron (see /api/internal/webhooks). On Hobby, with no traffic,
-// a retry can therefore wait until the next day.
+// Three things start a drain: a change that queued a delivery (kept alive
+// with waitUntil, or ctx.waitUntil on Cloudflare), any later API request,
+// and the daily cron (see /api/internal/webhooks). On a host that freezes
+// after the response, a retry can wait until the next cron run.
 
 /** Seconds to wait after try 1, 2, ... before the next. */
 export const RETRY_DELAYS_SECONDS = [
@@ -532,17 +533,18 @@ async function drainQuietly() {
  * that stays up it is not needed, and the work simply runs.
  */
 export function scheduleWebhookDrain() {
-  waitUntil(drainQuietly());
+  scheduleBackgroundWork(drainQuietly(), waitUntil);
 }
 
 /** Like scheduleWebhookDrain, but only when something is due. */
 export function scheduleWebhookDrainIfDue() {
-  waitUntil(
+  scheduleBackgroundWork(
     (async () => {
       if (await hasDueWebhookDeliveries().catch(() => false)) {
         await drainQuietly();
       }
     })(),
+    waitUntil,
   );
 }
 

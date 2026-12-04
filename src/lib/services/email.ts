@@ -4,6 +4,7 @@ import path from "node:path";
 
 import { Resend } from "resend";
 
+import { isCloudflareRuntime } from "../cloudflare/bindings.ts";
 import { getSettings } from "../settings.ts";
 import { type EmailTemplateKind } from "../types/domain.ts";
 import {
@@ -13,6 +14,7 @@ import {
   type EnvSource,
 } from "../utils/env.ts";
 import { buildEmailAddresses, type EmailAddresses } from "./email-addresses.ts";
+import { createStorageService } from "./storage.ts";
 import { CAPTURED_MESSAGE_ID_PREFIX } from "./captured-email.ts";
 import {
   assertServiceConfig,
@@ -266,37 +268,52 @@ function createCaptureEmailService(
     );
 
     const temporaryPath = `${filePath}.tmp`;
+    const captured = JSON.stringify(
+      {
+        ...buildResendPayload({ ...message, attachments: undefined }, config),
+        // The files themselves are not written out; their names, sizes
+        // and fingerprints are enough to check what would have been sent.
+        attachments: message.attachments?.map((attachment) => ({
+          bytes: attachment.content.byteLength,
+          contentType: attachment.contentType,
+          filename: attachment.filename,
+          sha256: createHash("sha256").update(attachment.content).digest("hex"),
+        })),
+        capturedAt: new Date().toISOString(),
+        messageId,
+        template: message.template,
+      },
+      null,
+      2,
+    );
 
     // Written under a temporary name and renamed, so anything watching the
-    // outbox never reads a half-written file.
-    await mkdir(captureDir, { recursive: true });
-    await writeFile(
-      temporaryPath,
-      JSON.stringify(
-        {
-          ...buildResendPayload({ ...message, attachments: undefined }, config),
-          // The files themselves are not written out; their names, sizes
-          // and fingerprints are enough to check what would have been sent.
-          attachments: message.attachments?.map((attachment) => ({
-            bytes: attachment.content.byteLength,
-            contentType: attachment.contentType,
-            filename: attachment.filename,
-            sha256: createHash("sha256")
-              .update(attachment.content)
-              .digest("hex"),
-          })),
-          capturedAt: new Date().toISOString(),
-          messageId,
-          template: message.template,
-        },
-        null,
-        2,
-      ),
-    );
-    await rename(temporaryPath, filePath);
-    console.info(
-      `[email:capture] ${message.template} to ${message.to} -> ${filePath}`,
-    );
+    // outbox never reads a half-written file. A Worker has no durable disk,
+    // so the same JSON is also stored in R2 when this process is Cloudflare.
+    let diskError: unknown;
+
+    try {
+      await mkdir(captureDir, { recursive: true });
+      await writeFile(temporaryPath, captured);
+      await rename(temporaryPath, filePath);
+      console.info(
+        `[email:capture] ${message.template} to ${message.to} -> ${filePath}`,
+      );
+    } catch (error) {
+      diskError = error;
+    }
+
+    if (isCloudflareRuntime(env)) {
+      const fileName = path.posix.basename(filePath);
+
+      await createStorageService({ env }).putObject({
+        body: new TextEncoder().encode(captured),
+        contentType: "application/json",
+        key: `_email_capture/${fileName}`,
+      });
+    } else if (diskError) {
+      throw diskError;
+    }
 
     return {
       accepted: [message.to],
