@@ -1,8 +1,18 @@
 import { readFileSync } from "node:fs";
 
+import { initOpenNextCloudflareForDev } from "@opennextjs/cloudflare";
 import type { NextConfig } from "next";
 
 import { MAX_REQUEST_BODY_BYTES } from "./src/lib/types/domain.ts";
+
+// Lets `next dev` see the R2 bucket and Hyperdrive the same way the Worker
+// does. Limited to `next dev`: the build (Vercel and Cloudflare) must not
+// start a local Worker just to load this file.
+if (process.argv.includes("dev")) {
+  initOpenNextCloudflareForDev();
+}
+
+const cloudflareBuild = process.env.CLOUDFLARE_BUILD === "1";
 
 // The version this deployment runs, compared with the latest release by
 // "Check for updates" in Settings (src/lib/software-update.ts).
@@ -34,12 +44,26 @@ const nextConfig: NextConfig = {
   // Finished PDFs are drawn with fonts read from disk at runtime, cut down
   // by a WebAssembly subsetter (src/lib/services/pdf-fonts.ts). Listing the
   // files here makes sure they are copied into the deployed functions.
-  outputFileTracingIncludes: {
-    "/api/**": [
-      "./src/assets/fonts/*.ttf",
-      "./node_modules/harfbuzzjs/dist/harfbuzz-subset.wasm",
-    ],
-  },
+  // The Cloudflare build serves them as static assets instead. The CJK font
+  // is about 14 MB, so it has to stay out of the Worker script, which is
+  // limited to 64 MiB uncompressed.
+  ...(cloudflareBuild
+    ? {
+        outputFileTracingExcludes: {
+          "*": [
+            "./src/assets/fonts/**",
+            "./node_modules/harfbuzzjs/dist/harfbuzz-subset.wasm",
+          ],
+        },
+      }
+    : {
+        outputFileTracingIncludes: {
+          "/api/**": [
+            "./src/assets/fonts/*.ttf",
+            "./node_modules/harfbuzzjs/dist/harfbuzz-subset.wasm",
+          ],
+        },
+      }),
 };
 
 export default nextConfig;

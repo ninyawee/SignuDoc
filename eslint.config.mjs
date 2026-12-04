@@ -17,6 +17,9 @@ const eslintConfig = defineConfig([
   },
   globalIgnores([
     ".next/**",
+    ".open-next/**",
+    ".wrangler/**",
+    "public/signudoc-fonts/**",
     "coverage/**",
     "next-env.d.ts",
     "out/**",

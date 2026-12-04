@@ -6,11 +6,22 @@ import { rejectBots } from "@/lib/security/botid";
 type AuthHandlers = ReturnType<typeof toNextJsHandler>;
 
 let cachedHandlers: AuthHandlers | null = null;
+let cachedHandlersEpoch = -1;
 
 // Built on the first request rather than at import time, so that `next build`
-// does not need a database or auth secret to collect page data.
+// does not need a database or auth secret to collect page data. On
+// Cloudflare the handlers keep the request's database pool, so they are
+// rebuilt when that pool changes.
 function getHandlers(): AuthHandlers {
-  cachedHandlers ??= toNextJsHandler(getAuth());
+  const epoch =
+    process.env.CLOUDFLARE === "1" ? (globalThis.__signudocDbEpoch ?? 0) : 0;
+
+  if (cachedHandlers && cachedHandlersEpoch === epoch) {
+    return cachedHandlers;
+  }
+
+  cachedHandlers = toNextJsHandler(getAuth());
+  cachedHandlersEpoch = epoch;
 
   return cachedHandlers;
 }

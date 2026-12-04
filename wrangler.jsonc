@@ -1,0 +1,96 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "signudoc",
+  // Custom entry so cron can call the same routes Vercel cron calls.
+  // See cloudflare/worker.js.
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-12-04",
+  "compatibility_flags": [
+    "nodejs_compat",
+    // Fetch only reaches public hosts. Hyperdrive uses its own binding.
+    "global_fetch_strictly_public",
+  ],
+  "workers_dev": false,
+  "routes": [
+    {
+      "pattern": "sign.saa-coop.org",
+      "custom_domain": true,
+    },
+  ],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 0.01,
+    },
+  },
+  // Paid plan allows up to 5 minutes. Sealing a large PDF needs more than
+  // the 30 second default. https://developers.cloudflare.com/workers/platform/limits/
+  "limits": {
+    "cpu_ms": 120000,
+  },
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS",
+  },
+  "services": [
+    {
+      "binding": "WORKER_SELF_REFERENCE",
+      "service": "signudoc",
+    },
+  ],
+  "r2_buckets": [
+    {
+      "binding": "DOCUMENTS",
+      "bucket_name": "signudoc-documents",
+    },
+  ],
+  // Replace `id` with the Hyperdrive config you create. `localConnectionString`
+  // is only for `wrangler dev` / `opennextjs-cloudflare preview`. It is the
+  // same local database as docker-compose.yml, not a hosted database.
+  // https://developers.cloudflare.com/hyperdrive/configuration/local-development/
+  "hyperdrive": [
+    {
+      "binding": "HYPERDRIVE",
+      "id": "00000000000000000000000000000000",
+      "localConnectionString": "postgres://signudoc:signudoc@127.0.0.1:5432/signudoc",
+    },
+  ],
+  // Same daily jobs as vercel.json. cloudflare/worker.js turns each one
+  // into a request and sends CRON_SECRET.
+  "triggers": {
+    "crons": ["0 8 * * *", "0 9 * * *", "30 9 * * *"],
+  },
+  "vars": {
+    "APP_URL": "https://sign.saa-coop.org",
+    "CLIENT_IP_HEADER": "cf-connecting-ip",
+    "CLOUDFLARE": "1",
+    // /setup stays closed unless SETUP_TOKEN is set. See src/lib/setup.ts.
+    "REQUIRE_SETUP_TOKEN": "1",
+    "STORAGE_DRIVER": "r2",
+    "STRICT_SECRETS": "1",
+  },
+  // Secrets are not written here. Set them with `npx wrangler secret put <NAME>`
+  // (the command prompts; do not pass the value on the command line):
+  //
+  //   SETUP_TOKEN         Required. The /setup page asks for it. With
+  //                       REQUIRE_SETUP_TOKEN=1, a deploy that omits it
+  //                       refuses setup instead of leaving it open.
+  //   BETTER_AUTH_SECRET  Required. At least 32 characters
+  //                       (`openssl rand -hex 32`). Signs sessions, two-step
+  //                       keys and the seal key. STRICT_SECRETS=1 refuses
+  //                       to run without it.
+  //   RESEND_API_KEY      Required to send email. Leave EMAIL_DRIVER unset
+  //                       so the app uses Resend.
+  //   CRON_SECRET         Required. STRICT_SECRETS=1 refuses the daily jobs
+  //                       without it. The scheduled handler sends it.
+  //   SEAL_P12_BASE64     Optional. Base64 PKCS#12 of a certificate from a
+  //                       certificate authority, used to seal finished PDFs.
+  //                       Omit it and the install makes its own key on first
+  //                       use, encrypted in the database with BETTER_AUTH_SECRET.
+  //   SEAL_P12_PASSWORD   Required only when SEAL_P12_BASE64 is set.
+}

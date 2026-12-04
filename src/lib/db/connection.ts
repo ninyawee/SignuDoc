@@ -6,11 +6,13 @@ import pg, {
   type QueryResultRow,
 } from "pg";
 
+import { readCloudflareBindings } from "../cloudflare/bindings.ts";
 import { getEnv } from "../utils/env.ts";
 import { requireConfigValue } from "../services/service-config.ts";
 
 declare global {
   var __signudocPgPool: Pool | undefined;
+  var __signudocDbEpoch: number | undefined;
 }
 
 // Parse bigint values into numbers because this app stores timestamps and counts
@@ -18,11 +20,33 @@ declare global {
 pg.types.setTypeParser(20, (value) => Number.parseInt(value, 10));
 
 let cachedPool: Pool | null = null;
+let cloudflarePool: { epoch: number; pool: Pool } | null = null;
 
 export type DbExecutor = Pick<Pool, "query"> | Pick<PoolClient, "query">;
 export type DbPool = Pool;
 
+// On Cloudflare each request gets its own pool. A socket opened for one
+// request cannot be used by the next: the runtime hangs that request.
+// cloudflare/worker.js bumps __signudocDbEpoch so the next request opens
+// a new pool instead of borrowing the previous one.
 export function getDb(): Pool {
+  if (process.env.CLOUDFLARE === "1") {
+    // cloudflare/worker.js bumps this at the start of every request. A pool
+    // from an earlier request still owns its sockets, and using one of those
+    // sockets on the next request hangs.
+    const epoch = globalThis.__signudocDbEpoch ?? 0;
+
+    if (
+      !cloudflarePool ||
+      cloudflarePool.epoch !== epoch ||
+      cloudflarePool.pool.ending
+    ) {
+      cloudflarePool = { epoch, pool: createPool() };
+    }
+
+    return cloudflarePool.pool;
+  }
+
   if (cachedPool) {
     return cachedPool;
   }
@@ -32,19 +56,43 @@ export function getDb(): Pool {
     return cachedPool;
   }
 
+  cachedPool = createPool();
+  return cachedPool;
+}
+
+function createPool(): Pool {
   const isOnVercel = process.env.VERCEL === "1";
+  // Hyperdrive pools the connections to Postgres. The string it gives the
+  // Worker is used as-is: TLS stops at Hyperdrive, so it must not be
+  // rewritten to verify-full. Away from Cloudflare the app uses DATABASE_URL.
+  const hyperdriveConnectionString =
+    process.env.CLOUDFLARE === "1"
+      ? readCloudflareBindings()?.hyperdriveConnectionString
+      : undefined;
+
+  if (process.env.CLOUDFLARE === "1" && !hyperdriveConnectionString) {
+    throw new Error(
+      "The HYPERDRIVE binding has no connection string. Set its id in wrangler.jsonc. For local preview, set localConnectionString there too.",
+    );
+  }
+
   const pool = new Pool({
     application_name: "signudoc",
-    connectionString: requireConfigValue(
-      "database",
-      "DATABASE_URL",
-      getEnv().databaseUrl,
-    ),
+    connectionString:
+      hyperdriveConnectionString ??
+      requireConfigValue("database", "DATABASE_URL", getEnv().databaseUrl),
     connectionTimeoutMillis: 10_000,
     // A Vercel function instance is suspended between requests, so idle
     // connections are released quickly there instead of being left to die.
-    idleTimeoutMillis: isOnVercel ? 5_000 : 30_000,
-    max: process.env.NODE_ENV === "production" ? 10 : 5,
+    // Hyperdrive is the pool in front of Postgres, so the Worker keeps only
+    // a few connections and drops idle ones before an isolate is frozen.
+    idleTimeoutMillis:
+      isOnVercel || hyperdriveConnectionString ? 1_000 : 30_000,
+    max: hyperdriveConnectionString
+      ? 5
+      : process.env.NODE_ENV === "production"
+        ? 10
+        : 5,
   });
 
   pool.on("error", (error) => {
@@ -57,11 +105,10 @@ export function getDb(): Pool {
     attachDatabasePool(pool);
   }
 
-  if (process.env.NODE_ENV !== "production") {
+  if (process.env.CLOUDFLARE !== "1" && process.env.NODE_ENV !== "production") {
     globalThis.__signudocPgPool = pool;
   }
 
-  cachedPool = pool;
   return pool;
 }
 

@@ -31,6 +31,56 @@ test("the first visitor to a fresh install creates the administrator", () => {
   });
 });
 
+test("REQUIRE_SETUP_TOKEN keeps a fresh install closed until the secret is set", () => {
+  assert.deepEqual(
+    resolveSetupView(
+      { status: "fresh" },
+      { env: { REQUIRE_SETUP_TOKEN: "1" } },
+    ),
+    {
+      asksForSupportAddress: true,
+      requiresToken: true,
+      senderAddressFromEnv: false,
+      view: "create",
+    },
+  );
+  const claim = resolveSetupView(
+    { status: "unclaimed" },
+    { env: { REQUIRE_SETUP_TOKEN: "1" } },
+  );
+
+  assert.equal(claim.view, "claim");
+
+  if (claim.view === "claim") {
+    assert.equal(claim.tokenConfigured, true);
+  }
+});
+
+test("REQUIRE_SETUP_TOKEN refuses setup when the secret is missing", async () => {
+  const database = {} as DbPool;
+  const createAdminAccount = async () => {
+    throw new Error("must not be reached");
+  };
+
+  await assert.rejects(
+    completeSetup(
+      { organizationName: "Acme" },
+      {
+        createAdminAccount,
+        database,
+        env: { REQUIRE_SETUP_TOKEN: "1" },
+      },
+    ),
+    (error: unknown) => {
+      assert.ok(error instanceof SetupError);
+      assert.equal(error.statusCode, 503);
+      assert.match(error.message, /SETUP_TOKEN/);
+
+      return true;
+    },
+  );
+});
+
 test("a fresh install with SETUP_TOKEN asks for it", () => {
   assert.deepEqual(
     resolveSetupView(

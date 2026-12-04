@@ -1,0 +1,12 @@
+# Copy to .dev.vars for `npm run cf:preview`. Wrangler does not upload this
+# file. Production secrets are set with `npx wrangler secret put`, and the
+# public URL in wrangler.jsonc stays https://sign.saa-coop.org.
+#
+# These values are for the machine you are previewing on. They are not the
+# production secrets.
+
+APP_URL=http://localhost:8787
+EMAIL_DRIVER=capture
+SETUP_TOKEN=local-setup-token
+BETTER_AUTH_SECRET=local-dev-secret-not-for-production-32ch
+CRON_SECRET=local-cron-secret

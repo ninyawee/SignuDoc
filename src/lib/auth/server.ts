@@ -60,6 +60,7 @@ type CreateAppAuthOptions = {
 type AppAuth = ReturnType<typeof createAppAuth>;
 
 let cachedAuth: AppAuth | null = null;
+let cachedAuthEpoch = -1;
 
 const LOOPBACK_HOST_ALIASES = ["127.0.0.1", "localhost"] as const;
 
@@ -569,11 +570,17 @@ export function createAppAuth({
 }
 
 export function getAuth(): AppAuth {
-  if (cachedAuth) {
+  // The auth object keeps the pool it was built with. On Cloudflare that
+  // pool belongs to one request, so the next request needs a new one.
+  const epoch =
+    process.env.CLOUDFLARE === "1" ? (globalThis.__signudocDbEpoch ?? 0) : 0;
+
+  if (cachedAuth && cachedAuthEpoch === epoch) {
     return cachedAuth;
   }
 
   cachedAuth = createAppAuth();
+  cachedAuthEpoch = epoch;
 
   return cachedAuth;
 }

@@ -14,7 +14,7 @@ import {
   type SetupState,
 } from "./settings.ts";
 import { suggestSignupPolicy } from "./signup-policy.ts";
-import { getEnv, isHostedMode, type EnvSource } from "./utils/env.ts";
+import { getEnv, isHostedMode, readEnv, type EnvSource } from "./utils/env.ts";
 
 // First-run setup: the step that turns a deployment into someone's install.
 //
@@ -231,6 +231,11 @@ export function resolveSetupView(
 ): SetupView {
   const appEnv = getEnv(env);
   const tokenConfigured = appEnv.setup.token !== undefined;
+  // REQUIRE_SETUP_TOKEN=1 is the public Cloudflare deployment: /setup stays
+  // closed even when the secret itself was forgotten, instead of letting
+  // the first visitor become the administrator.
+  const requiresToken =
+    tokenConfigured || readEnv(env, "REQUIRE_SETUP_TOKEN") === "1";
   const asksForSupportAddress = needsSupportAddress(storedSupportAddress, env);
 
   if (state.status === "complete") {
@@ -244,7 +249,7 @@ export function resolveSetupView(
   if (state.status === "fresh") {
     return {
       asksForSupportAddress,
-      requiresToken: tokenConfigured,
+      requiresToken,
       senderAddressFromEnv: appEnv.email.senderAddress !== undefined,
       view: "create",
     };
@@ -253,7 +258,7 @@ export function resolveSetupView(
   return {
     asksForSupportAddress,
     signedInEmail: sessionUser?.email ?? null,
-    tokenConfigured,
+    tokenConfigured: requiresToken,
     view: "claim",
   };
 }
@@ -297,6 +302,16 @@ export async function completeSetup(
     sessionUser = null,
   }: CompleteSetupOptions,
 ): Promise<CompleteSetupResult> {
+  if (
+    readEnv(env, "REQUIRE_SETUP_TOKEN") === "1" &&
+    getEnv(env).setup.token === undefined
+  ) {
+    throw new SetupError(
+      "This deployment requires SETUP_TOKEN, and it is not set. Set that secret and redeploy before anyone can claim the site.",
+      503,
+    );
+  }
+
   const parsedBase = baseSetupSchema.safeParse(rawInput);
 
   if (!parsedBase.success) {
