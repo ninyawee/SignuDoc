@@ -60,6 +60,14 @@
       "localConnectionString": "postgres://signudoc:signudoc@127.0.0.1:5432/signudoc",
     },
   ],
+  // Cloudflare Email Service. Local `wrangler dev` simulates this and does
+  // not send. Do not set "remote": true here: that would use the live
+  // account. https://developers.cloudflare.com/email-service/api/send-emails/workers-api/
+  "send_email": [
+    {
+      "name": "EMAIL",
+    },
+  ],
   // Same daily jobs as vercel.json. cloudflare/worker.js turns each one
   // into a request and sends CRON_SECRET.
   "triggers": {
@@ -69,6 +77,8 @@
     "APP_URL": "https://sign.saa-coop.org",
     "CLIENT_IP_HEADER": "cf-connecting-ip",
     "CLOUDFLARE": "1",
+    "CLOUDFLARE_EMAIL_FROM": "notifications@saa-coop.org",
+    "EMAIL_DRIVER": "cloudflare",
     // /setup stays closed unless SETUP_TOKEN is set. See src/lib/setup.ts.
     "REQUIRE_SETUP_TOKEN": "1",
     "STORAGE_DRIVER": "r2",
@@ -84,8 +94,8 @@
   //                       (`openssl rand -hex 32`). Signs sessions, two-step
   //                       keys and the seal key. STRICT_SECRETS=1 refuses
   //                       to run without it.
-  //   RESEND_API_KEY      Required to send email. Leave EMAIL_DRIVER unset
-  //                       so the app uses Resend.
+  //   RESEND_API_KEY      Only when EMAIL_DRIVER=resend. This deployment
+  //                       sends with Cloudflare Email Service instead.
   //   CRON_SECRET         Required. STRICT_SECRETS=1 refuses the daily jobs
   //                       without it. The scheduled handler sends it.
   //   SEAL_P12_BASE64     Optional. Base64 PKCS#12 of a certificate from a

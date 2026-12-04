@@ -72,6 +72,11 @@ export type EmailStatus =
       senderAddress: string;
     }
   | { state: "ready"; domain: string; senderAddress: string }
+  /**
+   * Mail goes out through Cloudflare Email Service. The sender domain is
+   * onboarded in the Cloudflare dashboard, not in Resend.
+   */
+  | { state: "cloudflare"; domain: string; senderAddress: string }
   | { state: "error"; message: string; senderAddress: string };
 
 /** The parts of the Resend SDK used here. Replaced by a fake in tests. */
@@ -389,6 +394,29 @@ async function inspectEmail({
 }: EmailStatusOptions): Promise<Inspection> {
   const noop = async () => undefined;
 
+  if (resolveEmailDriver(env) === "cloudflare") {
+    const resolvedSettings = settings ?? (await getSettings(env));
+    const senderAddress = extractEmailAddress(
+      buildEmailAddresses(
+        resolvedSettings,
+        readEnv(env, "CLOUDFLARE_EMAIL_FROM") ??
+          resolvedSettings.senderAddress ??
+          "notifications@saa-coop.org",
+      ).senderAddress,
+    );
+
+    return {
+      client: null,
+      domainId: null,
+      markReady: noop,
+      status: {
+        domain: getAddressDomain(senderAddress) ?? "",
+        senderAddress,
+        state: "cloudflare",
+      },
+    };
+  }
+
   if (!domainsClient && resolveEmailDriver(env) === "capture") {
     return {
       client: null,
@@ -573,6 +601,12 @@ export function emailNeedsAttention(
   try {
     if (resolveEmailDriver(env) === "capture") {
       return !isCaptureEmailDriverAllowed(env);
+    }
+
+    // Cloudflare Email Service is configured in the dashboard, not by
+    // verifying a Resend domain, so there is nothing for this banner to flag.
+    if (resolveEmailDriver(env) === "cloudflare") {
+      return false;
     }
   } catch {
     return true;

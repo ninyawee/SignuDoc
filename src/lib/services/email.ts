@@ -4,7 +4,11 @@ import path from "node:path";
 
 import { Resend } from "resend";
 
-import { isCloudflareRuntime } from "../cloudflare/bindings.ts";
+import {
+  type CloudflareEmailClient,
+  isCloudflareRuntime,
+  readCloudflareBindings,
+} from "../cloudflare/bindings.ts";
 import { getSettings } from "../settings.ts";
 import { type EmailTemplateKind } from "../types/domain.ts";
 import {
@@ -29,7 +33,7 @@ const EMAIL_ENV_KEYS = ["RESEND_API_KEY"] as const;
 const DEFAULT_CAPTURE_DIR = ".data/outbox";
 const DEFAULT_CAPTURE_SENDER_ADDRESS = "dev@signudoc.localhost";
 
-export type EmailDriver = "capture" | "resend";
+export type EmailDriver = "capture" | "cloudflare" | "resend";
 
 export type EmailAttachment = {
   content: Uint8Array;
@@ -75,6 +79,8 @@ export type EmailSendOptions = {
 };
 
 type CreateEmailServiceOptions = {
+  /** Replaced in tests. The Worker uses the EMAIL binding. */
+  cloudflareEmail?: CloudflareEmailClient;
   env?: EnvSource;
   /** Replaced in tests, where there is no database to read settings from. */
   resolveAddresses?: () => Promise<EmailAddresses>;
@@ -202,12 +208,16 @@ export function resolveEmailDriver(env: EnvSource = process.env): EmailDriver {
     return "resend";
   }
 
-  if (configuredDriver === "capture" || configuredDriver === "resend") {
+  if (
+    configuredDriver === "capture" ||
+    configuredDriver === "cloudflare" ||
+    configuredDriver === "resend"
+  ) {
     return configuredDriver;
   }
 
   throw new Error(
-    `Unknown EMAIL_DRIVER "${configuredDriver}". Use "resend" or "capture".`,
+    `Unknown EMAIL_DRIVER "${configuredDriver}". Use "cloudflare", "resend" or "capture".`,
   );
 }
 
@@ -342,10 +352,23 @@ export async function resolveEmailAddresses(
 ): Promise<EmailAddresses> {
   const settings = await getSettings(env);
 
-  return resolveEmailDriver(env) === "capture" &&
-    isCaptureEmailDriverAllowed(env)
-    ? buildEmailAddresses(settings, DEFAULT_CAPTURE_SENDER_ADDRESS)
-    : buildEmailAddresses(settings);
+  const driver = resolveEmailDriver(env);
+
+  if (driver === "capture" && isCaptureEmailDriverAllowed(env)) {
+    return buildEmailAddresses(settings, DEFAULT_CAPTURE_SENDER_ADDRESS);
+  }
+
+  if (driver === "cloudflare") {
+    const fallback = readEnv(env, "CLOUDFLARE_EMAIL_FROM");
+
+    if (!fallback && !settings.senderAddress) {
+      throw new ServiceConfigurationError("email", ["CLOUDFLARE_EMAIL_FROM"]);
+    }
+
+    return buildEmailAddresses(settings, fallback ?? settings.senderAddress!);
+  }
+
+  return buildEmailAddresses(settings);
 }
 
 /** What a sender is told when an action needs email and none is connected. */
@@ -399,14 +422,149 @@ export function createLazyEmailService(
   };
 }
 
+const CLOUDFLARE_RATE_LIMIT_CODE = "E_RATE_LIMIT_EXCEEDED";
+
+/** "Harbour Cooperative <notifications@saa-coop.org>" splits into name and address. */
+function toCloudflareAddress(
+  value: string,
+): string | { email: string; name: string } {
+  const match = /^(.*)<([^<>]+)>\s*$/.exec(value.trim());
+
+  if (!match) {
+    return value.trim();
+  }
+
+  const name = match[1].replace(/^"|"$/g, "").trim();
+  const email = match[2].trim();
+
+  return name ? { email, name } : email;
+}
+
+function cloudflareErrorCode(error: unknown): string | undefined {
+  if (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string"
+  ) {
+    return error.code;
+  }
+
+  return undefined;
+}
+
+function resolveCloudflareEmailClient(
+  client: CloudflareEmailClient | undefined,
+): CloudflareEmailClient {
+  const resolved = client ?? readCloudflareBindings()?.email;
+
+  if (!resolved) {
+    throw new Error(
+      'EMAIL_DRIVER=cloudflare needs the EMAIL binding. Add a send_email binding named "EMAIL" in wrangler.jsonc.',
+    );
+  }
+
+  return resolved;
+}
+
+function createCloudflareEmailService({
+  client,
+  resolveAddresses,
+  wait,
+}: {
+  client?: CloudflareEmailClient;
+  resolveAddresses: () => Promise<EmailAddresses>;
+  wait: (milliseconds: number) => Promise<void>;
+}): EmailService {
+  const email = resolveCloudflareEmailClient(client);
+
+  async function sendOne(message: TransactionalEmailMessage) {
+    const config = await resolveAddresses();
+    let lastError: unknown;
+
+    for (let attempt = 0; attempt <= RATE_LIMIT_RETRIES; attempt += 1) {
+      try {
+        const result = await email.send({
+          attachments: message.attachments?.map((attachment) => ({
+            content: attachment.content,
+            disposition: "attachment",
+            filename: attachment.filename,
+            type: attachment.contentType,
+          })),
+          from: toCloudflareAddress(config.senderAddress),
+          html: message.htmlBody,
+          replyTo: message.replyTo
+            ? toCloudflareAddress(message.replyTo)
+            : config.supportAddress
+              ? toCloudflareAddress(config.supportAddress)
+              : undefined,
+          subject: message.subject,
+          text: message.textBody,
+          to: message.to,
+        });
+
+        return {
+          accepted: [message.to],
+          messageId: result.messageId,
+          rejected: [],
+        } satisfies EmailDeliveryResult;
+      } catch (error) {
+        lastError = error;
+
+        if (
+          cloudflareErrorCode(error) !== CLOUDFLARE_RATE_LIMIT_CODE ||
+          attempt === RATE_LIMIT_RETRIES
+        ) {
+          throw error instanceof Error
+            ? error
+            : new Error("Cloudflare Email Service could not send the message.");
+        }
+
+        await wait(DEFAULT_RATE_LIMIT_WAIT_MS);
+      }
+    }
+
+    throw lastError instanceof Error
+      ? lastError
+      : new Error("Cloudflare Email Service could not send the message.");
+  }
+
+  return {
+    send: (message) => sendOne(message),
+    async sendBatch(messages) {
+      if (messages.some((message) => message.attachments?.length)) {
+        throw new Error("Messages with attachments must be sent one by one.");
+      }
+
+      const results: EmailDeliveryResult[] = [];
+
+      for (const message of messages) {
+        results.push(await sendOne(message));
+      }
+
+      return results;
+    },
+  };
+}
+
 export function createEmailService({
+  cloudflareEmail,
   env = process.env,
   resolveAddresses = () => resolveEmailAddresses(env),
   resendClient,
   wait = waitFor,
 }: CreateEmailServiceOptions = {}): EmailService {
-  if (!resendClient && resolveEmailDriver(env) === "capture") {
+  const driver = resolveEmailDriver(env);
+
+  if (!resendClient && !cloudflareEmail && driver === "capture") {
     return createCaptureEmailService(env, resolveAddresses);
+  }
+
+  if (driver === "cloudflare") {
+    return createCloudflareEmailService({
+      client: cloudflareEmail,
+      resolveAddresses,
+      wait,
+    });
   }
 
   if (!resendClient) {

@@ -617,8 +617,8 @@ function SenderFields({
         Send email from
       </legend>
       <p className={senderHelperClass}>
-        Optional. Email is sent through Resend from a domain your organization
-        owns. Leave the domain empty to decide later in Settings.
+        Optional. Email is sent from a domain your organization owns. Leave
+        the domain empty to decide later in Settings.
       </p>
 
       <div className="space-y-2 text-sm">

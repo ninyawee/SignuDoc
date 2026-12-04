@@ -6,6 +6,8 @@ import { test } from "node:test";
 
 import type { Resend } from "resend";
 
+import type { CloudflareEmailClient } from "../cloudflare/bindings.ts";
+
 import {
   CAPTURE_IN_PRODUCTION_ERROR_MESSAGE,
   canSendEmail,
@@ -334,4 +336,95 @@ test("the capture driver is allowed in development and local production builds, 
   } finally {
     await rm(outboxDir, { force: true, recursive: true });
   }
+});
+
+test("the cloudflare driver sends through the Email Service binding", async () => {
+  const sent: Array<Parameters<CloudflareEmailClient["send"]>[0]> = [];
+  const service = createEmailService({
+    cloudflareEmail: {
+      async send(message) {
+        sent.push(message);
+        return { messageId: "cf-1" };
+      },
+    },
+    env: {
+      CLOUDFLARE_EMAIL_FROM: "notifications@saa-coop.org",
+      EMAIL_DRIVER: "cloudflare",
+    },
+    resolveAddresses: async () => ({
+      senderAddress: "Harbour Cooperative <notifications@saa-coop.org>",
+      supportAddress: "help@saa-coop.org",
+    }),
+  });
+
+  const result = await service.send({
+    ...MESSAGE,
+    attachments: [
+      {
+        content: new TextEncoder().encode("%PDF"),
+        contentType: "application/pdf",
+        filename: "signed.pdf",
+      },
+    ],
+    htmlBody: "<p>Attached.</p>",
+  });
+
+  assert.equal(result.messageId, "cf-1");
+  assert.equal(sent.length, 1);
+  assert.equal(sent[0]?.to, "signer@example.test");
+  assert.deepEqual(sent[0]?.from, {
+    email: "notifications@saa-coop.org",
+    name: "Harbour Cooperative",
+  });
+  assert.equal(sent[0]?.replyTo, "help@saa-coop.org");
+  assert.equal(sent[0]?.attachments?.[0]?.filename, "signed.pdf");
+  assert.equal(sent[0]?.attachments?.[0]?.type, "application/pdf");
+});
+
+test("the cloudflare driver retries a rate limit", async () => {
+  let calls = 0;
+  const service = createEmailService({
+    cloudflareEmail: {
+      async send() {
+        calls += 1;
+
+        if (calls === 1) {
+          const error = new Error("slow down") as Error & { code: string };
+          error.code = "E_RATE_LIMIT_EXCEEDED";
+          throw error;
+        }
+
+        return { messageId: "cf-2" };
+      },
+    },
+    env: {
+      CLOUDFLARE_EMAIL_FROM: "notifications@saa-coop.org",
+      EMAIL_DRIVER: "cloudflare",
+    },
+    resolveAddresses: async () => ({
+      senderAddress: "notifications@saa-coop.org",
+      supportAddress: null,
+    }),
+    wait: async () => undefined,
+  });
+
+  assert.equal((await service.send(MESSAGE)).messageId, "cf-2");
+  assert.equal(calls, 2);
+});
+
+test("cloudflare email without the EMAIL binding says what is missing", () => {
+  assert.throws(
+    () =>
+      createEmailService({
+        env: {
+          CLOUDFLARE_EMAIL_FROM: "notifications@saa-coop.org",
+          EMAIL_DRIVER: "cloudflare",
+        },
+        resolveAddresses: async () => ({
+          senderAddress: "notifications@saa-coop.org",
+          supportAddress: null,
+        }),
+      }),
+    /EMAIL binding/,
+  );
 });

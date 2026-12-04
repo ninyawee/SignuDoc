@@ -984,6 +984,17 @@ function describeEmailStatus(status: EmailStatus): {
         ready: true,
         title: "Email is working",
       };
+    case "cloudflare":
+      return {
+        lines: [
+          `Emails are sent from ${status.senderAddress} through Cloudflare Email Service.`,
+          status.domain
+            ? `${status.domain} has to be onboarded for Email Sending in the Cloudflare dashboard. Cloudflare adds the SPF, DKIM and bounce records itself.`
+            : "Set a sender address at your domain under Organization, or set CLOUDFLARE_EMAIL_FROM.",
+        ],
+        ready: true,
+        title: "Email is sent by Cloudflare",
+      };
     case "error":
       return {
         lines: [
