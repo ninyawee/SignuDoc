@@ -252,6 +252,26 @@ test("the capture driver is reported as capture only where it is allowed (issue 
   );
 });
 
+test("the cloudflare driver does not ask Resend about a domain", async () => {
+  const status = await getEmailStatus({
+    env: {
+      CLOUDFLARE_EMAIL_FROM: "notifications@saa-coop.org",
+      EMAIL_DRIVER: "cloudflare",
+    },
+    settings,
+  });
+
+  assert.deepEqual(status, {
+    domain: "acme.com",
+    senderAddress: "sign@acme.com",
+    state: "cloudflare",
+  });
+  assert.equal(
+    emailNeedsAttention(settings, { EMAIL_DRIVER: "cloudflare" }),
+    false,
+  );
+});
+
 test("no Resend key means email is not connected", async () => {
   assert.deepEqual(await getEmailStatus({ env: {}, settings }), {
     onVercel: false,

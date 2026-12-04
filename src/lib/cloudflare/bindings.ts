@@ -18,6 +18,26 @@ export type R2StoredObject = R2ObjectMeta & {
   body?: ReadableStream<Uint8Array>;
 };
 
+export type CloudflareEmailAddress = string | { email: string; name: string };
+
+/** The part of the Email Service binding this app sends with. */
+export type CloudflareEmailClient = {
+  send(message: {
+    attachments?: Array<{
+      content: string | ArrayBuffer | ArrayBufferView;
+      disposition: "attachment" | "inline";
+      filename: string;
+      type: string;
+    }>;
+    from: CloudflareEmailAddress;
+    html?: string;
+    replyTo?: CloudflareEmailAddress;
+    subject: string;
+    text?: string;
+    to: CloudflareEmailAddress | CloudflareEmailAddress[];
+  }): Promise<{ messageId: string }>;
+};
+
 export type R2BucketClient = {
   delete(key: string): Promise<void>;
   get(key: string): Promise<R2StoredObject | null>;
@@ -43,6 +63,7 @@ type HyperdriveBinding = {
 type RuntimeEnv = {
   ASSETS?: AssetFetcher;
   DOCUMENTS?: R2BucketClient;
+  EMAIL?: CloudflareEmailClient;
   HYPERDRIVE?: HyperdriveBinding;
 };
 
@@ -51,6 +72,7 @@ type WaitUntil = (promise: Promise<unknown>) => void;
 export type CloudflareBindings = {
   assets?: AssetFetcher;
   documents?: R2BucketClient;
+  email?: CloudflareEmailClient;
   hyperdriveConnectionString?: string;
   waitUntil?: WaitUntil;
 };
@@ -79,6 +101,7 @@ export function readCloudflareBindings(
     return {
       assets: runtime.ASSETS,
       documents: runtime.DOCUMENTS,
+      email: runtime.EMAIL,
       hyperdriveConnectionString:
         connectionString && connectionString.length > 0
           ? connectionString

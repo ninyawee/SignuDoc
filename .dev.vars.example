@@ -6,7 +6,9 @@
 # production secrets.
 
 APP_URL=http://localhost:8787
-EMAIL_DRIVER=capture
+# Uses the local Email Service simulator (wrangler does not deliver mail).
+# Set capture instead to write messages to .data/outbox.
+EMAIL_DRIVER=cloudflare
 SETUP_TOKEN=local-setup-token
 BETTER_AUTH_SECRET=local-dev-secret-not-for-production-32ch
 CRON_SECRET=local-cron-secret
